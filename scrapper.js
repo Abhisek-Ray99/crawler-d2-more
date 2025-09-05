@@ -21,38 +21,43 @@ function saveToJsonFile(data) {
 }
 
 function parsedDataFromHTML_G2(html) {
+    console.log('parsedDataFromHTML_G2 started !')
     try {
         const $ = cheerio.load(html);
+        console.log('parsedDataFromHTML_G2 loaded !', $)
         const productData = {
             productName: "",
             stars: "",
             totalReviews: "",
             allReviews: [],
         };
-        productData.productName = $("div.product-head__title a.c-midnight-100").text();
-        productData.stars = $("#products-dropdown .fw-semibold").first().text();
+        productData.productName = $("div.product-head__title [itemprop='name']").text().trim();
+        productData.stars = $(".star-wrapper__desc__rating").text().trim();
         productData.totalReviews = $(".filters-product h3").text();
         const paginationText = $(".pagination").text();
         const hasNextPage = paginationText.includes("Next");
-        $(".nested-ajax-loading > div.paper").each((_, element) => {
+        const page = $(".nested-ajax-loading > div")
+
+        $(".nested-ajax-loading > div > div").each((_, element) => {
             const reviewerName = $(element).find("[itemprop=author]").text();
+            const reviewerJobTitle = $(element).find("div.elv-text-subtle").eq(0).text().trim();
+            const reviewerCompanySize = $(element).find("div.elv-text-subtle").eq(1).text().trim();
             const stars = $(element).find("[itemprop='ratingValue']").attr("content");
-            const reviewText = $(element).find(".pjax").text().replace(/[^a-zA-Z ]/g, "");
-            const reviewLink = $(element).find(".pjax").attr("href");
-            const profileTitle = $(element)
-                .find(".mt-4th")
-                .map((_, label) => $(label).text())
-                .get();
-            const reviewDate = $(element).find("time").text();
+            const reviewText = $(element).find("div[itemprop='name']").text().trim();
+            const reviewLink = $(element).find("button[data-clipboard-text]").attr("data-clipboard-text");
+            const reviewDate = $(element).find("meta[itemprop='datePublished']").attr("content")
+                || $(element).find("label").text().trim();
             productData.allReviews.push({
                 reviewerName,
+                reviewerJobTitle,
+                reviewerCompanySize,
                 reviewText,
                 stars,
-                profileTitle: profileTitle.length ? profileTitle.join(" ") : "",
                 reviewDate,
                 reviewLink,
             });
         });
+        console.log(productData, '---- productData ----')
         return { productData, hasNextPage };
     } catch (error) {
         return { error };
@@ -99,7 +104,14 @@ async function scrapeAllPages_G2(baseUrl) {
     let hasNextPage = true;
     let allReviews = [];
     let productInfo = {};
+    let totalScrapedReviews = 0;
+    const outputFile = "G2_output.json";
+
     console.log(`Starting to scrape ${baseUrl} (G2)`);
+
+    // initialize file
+    fs.writeFileSync(outputFile, JSON.stringify({ productInfo: {}, allReviews: [] }, null, 2));
+
     while (hasNextPage) {
         const currentUrl = generatePageUrl(baseUrl, currentPage);
         console.log(`Scraping page ${currentPage}: ${currentUrl}`);
@@ -107,6 +119,7 @@ async function scrapeAllPages_G2(baseUrl) {
             let parsedResult, response;
             for (let attempt = 1; attempt <= 5; attempt++) {
                 response = await api.get(currentUrl);
+                console.log(response)
                 parsedResult = parsedDataFromHTML_G2(response.body);
                 if (parsedResult.error) {
                     console.error(`Error parsing page ${currentPage}:`, parsedResult.error);
@@ -127,10 +140,29 @@ async function scrapeAllPages_G2(baseUrl) {
                     totalReviews: parsedResult.productData.totalReviews,
                 };
             }
-            allReviews = [...allReviews, ...parsedResult.productData.allReviews];
-            console.log(`Found ${parsedResult.productData.allReviews.length} reviews on page ${currentPage}`);
+
+            const reviews = parsedResult.productData.allReviews;
+            totalScrapedReviews += reviews.length;
+            console.log(`Found ${reviews.length} reviews on page ${currentPage}`);
+
+            // ✅ Read existing file
+            let fileData = JSON.parse(fs.readFileSync(outputFile, "utf-8"));
+
+            // ✅ Update product info only once
+            if (currentPage === 1) fileData.productInfo = productInfo;
+
+            // ✅ Save page-specific reviews
+            fileData.pages[currentPage] = reviews;
+
+            // ✅ Update total scraped reviews
+            fileData.totalScrapedReviews = totalScrapedReviews;
+
+            // ✅ Write back to file
+            fs.writeFileSync(outputFile, JSON.stringify(fileData, null, 2));
+
             hasNextPage = parsedResult.hasNextPage;
             currentPage++;
+
             await new Promise(resolve => setTimeout(resolve, 25000));
         } catch (error) {
             console.error(`Failed to scrape page ${currentPage}:`, error);
@@ -144,43 +176,96 @@ async function scrapeAllPages_G2(baseUrl) {
     };
 }
 
-function parsedDataFromHTML_Capterra(html) {
-    try {
-        const $ = cheerio.load(html);
-        const productData = {
-            productName: "",
-            stars: "",
-            totalReviews: "",
-            allReviews: [],
-        };
-        productData.productName = $("div#productHeader > div.container > div#productHeaderInfo > div.col > h1.mb-1").text();
-        productData.stars = $("div#productHeader > div.container > div#productHeaderInfo > div.col > div.align-items-center.d-flex > span.star-rating-component > span.d-flex > span.ms-1").text();
-        $("#reviews > div.review-card, div.i18n-translation_container.review-card").each((_, element) => {
-            const reviewerName = $(element).find("div.ps-0 > div.fw-bold, div.col > div.h5.fw-bold").text().trim();
-            const profileTitle = $(element).find("div.ps-0 > div.text-ash, div.col > div.text-ash").first().text().trim();
-            const starsText = $(element).find("div.text-ash > span.ms-1, span.star-rating-component span.ms-1").text().trim();
-            const reviewDate = $(element).find("div.text-ash > span.ms-2, span.ms-2").text().trim();
-            const commentSection = $(element).find("p span:contains('Comments:')").parent();
-            const reviewText = commentSection.find("span:not(:contains('Comments:'))").text().trim();
-            const prosSection = $(element).find("p:contains('Pros:')").next();
-            const pros = prosSection.text().trim();
-            const consSection = $(element).find("p:contains('Cons:')").next();
-            const cons = consSection.text().trim();
-            productData.allReviews.push({
-                reviewerName,
-                profileTitle,
-                stars: starsText,
-                reviewDate,
-                reviewText,
-                pros,
-                cons,
-            });
-        });
-        productData.totalReviews = productData.allReviews.length.toString();
-        return { productData };
-    } catch (error) {
-        return { error };
+async function scrapeAllPages_G2(baseUrl) {
+    let currentPage = 1;
+    let hasNextPage = true;
+    let totalScrapedReviews = 0;
+    let productInfo = {};
+    const outputFile = "G2_output.json";
+
+    console.log(`Starting to scrape ${baseUrl} (G2)`);
+
+    // ✅ initialize file with a safe structure
+    if (!fs.existsSync(outputFile)) {
+        fs.writeFileSync(
+            outputFile,
+            JSON.stringify({ productInfo: {}, pages: {}, totalScrapedReviews: 0 }, null, 2)
+        );
     }
+
+    while (hasNextPage) {
+        const currentUrl = generatePageUrl(baseUrl, currentPage);
+        console.log(`Scraping page ${currentPage}: ${currentUrl}`);
+
+        try {
+            let parsedResult, response;
+            for (let attempt = 1; attempt <= 5; attempt++) {
+                response = await api.get(currentUrl);
+                parsedResult = parsedDataFromHTML_G2(response.body);
+
+                if (parsedResult.error) {
+                    console.error(`Error parsing page ${currentPage}:`, parsedResult.error);
+                    break;
+                }
+                if (parsedResult.productData.allReviews.length > 0) break;
+                console.warn(`Attempt ${attempt} for page ${currentPage} returned 0 reviews—retrying...`);
+                await new Promise(r => setTimeout(r, 5000));
+            }
+
+            if (parsedResult.error) {
+                console.error(`Failed parsing after retries on page ${currentPage}.`);
+                break;
+            }
+
+            if (currentPage === 1) {
+                productInfo = {
+                    productName: parsedResult.productData.productName,
+                    stars: parsedResult.productData.stars,
+                    totalReviews: parsedResult.productData.totalReviews,
+                };
+            }
+
+            const reviews = parsedResult.productData.allReviews;
+            totalScrapedReviews += reviews.length;
+            console.log(`Found ${reviews.length} reviews on page ${currentPage}`);
+
+            // ✅ Read existing file safely
+            let fileData;
+            try {
+                fileData = JSON.parse(fs.readFileSync(outputFile, "utf-8"));
+            } catch {
+                fileData = { productInfo: {}, pages: {}, totalScrapedReviews: 0 };
+            }
+
+            // ✅ Ensure pages object exists
+            if (!fileData.pages) fileData.pages = {};
+
+            // ✅ Update product info only once
+            if (currentPage === 1) fileData.productInfo = productInfo;
+
+            // ✅ Save page-specific reviews
+            fileData.pages[currentPage] = reviews;
+
+            // ✅ Update total scraped reviews
+            fileData.totalScrapedReviews = totalScrapedReviews;
+
+            // ✅ Write back to file
+            fs.writeFileSync(outputFile, JSON.stringify(fileData, null, 2));
+
+            hasNextPage = parsedResult.hasNextPage;
+            currentPage++;
+
+            await new Promise(resolve => setTimeout(resolve, 25000));
+        } catch (error) {
+            console.error(`Failed to scrape page ${currentPage}:`, error);
+            break;
+        }
+    }
+
+    return {
+        ...productInfo,
+        totalScrapedReviews
+    };
 }
 
 function calculateDateFromRelative(relativeTimeStr) {
@@ -216,6 +301,7 @@ function isReviewInDateRange(reviewDateStr, startDate, endDate) {
 }
 
 async function scrapeAndFilterReviews_Capterra(baseUrl, startDate, endDate) {
+    console.log("Scraping Capterra reviews...");
     let allReviews = [];
     let filteredReviews = [];
     let productInfo = {};
@@ -223,6 +309,7 @@ async function scrapeAndFilterReviews_Capterra(baseUrl, startDate, endDate) {
         let parsedResult, response;
         for (let attempt = 1; attempt <= 5; attempt++) {
             response = await api.get(baseUrl);
+            console.log('scrapeAndFilterReviews_Capterra response', response)
             parsedResult = parsedDataFromHTML_Capterra(response.body);
             if (parsedResult.error) {
                 return null;
