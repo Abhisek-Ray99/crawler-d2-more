@@ -11,6 +11,7 @@ This Node.js project scrapes reviews from **G2** and **Capterra**, filters them 
 
 - Scrape product reviews from **G2** or **Capterra**.
 - Filter reviews based on a given **date range**.
+- for example: All the G2 reviews will be saved in `G2_output.json` file
 - Saves results to timestamped `.json` files in the `output` folder.
 - Retry logic to handle transient failures.
 - Minimal setup – run from the command line.
@@ -21,8 +22,8 @@ This Node.js project scrapes reviews from **G2** and **Capterra**, filters them 
 
 1. **Clone this repository**  
    ```bash
-   git clone https://github.com/officialasishkumar/review-scrapper.git
-   cd review-scraper
+   git clone https://github.com/Abhisek-Ray99/crawler-d2-more
+   cd scraper
    ```
 
 2. **Install dependencies**  
